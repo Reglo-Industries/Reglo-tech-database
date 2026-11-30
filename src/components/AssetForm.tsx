@@ -5,6 +5,28 @@ import { useRegister } from "../store";
 import type { Asset, AssetDraft, AssetPreset, Antivirus, Category, Coverage } from "../types";
 import { Drawer } from "./Drawer";
 
+type DeviceDraft = {
+  id: string | null;
+  assetTag: string;
+  name: string;
+  serial: string;
+  email: string;
+  password: string;
+  personId: string;
+  notes: string;
+  cpu: string;
+  ram: string;
+  storage: string;
+  display: string;
+  coverage: Coverage | "";
+  coverageUntil: string;
+  coverRef: string;
+  antivirus: Antivirus | "";
+  addingPerson: boolean;
+  newName: string;
+  newTitle: string;
+};
+
 type AssetFormProps = {
   asset: Asset | null;
   preset?: AssetPreset;
@@ -14,51 +36,101 @@ type AssetFormProps = {
   onDelete?: () => void;
 };
 
+function blankDraft(personId = ""): DeviceDraft {
+  return {
+    id: null,
+    assetTag: "",
+    name: "",
+    serial: "",
+    email: "",
+    password: "",
+    personId,
+    notes: "",
+    cpu: "",
+    ram: "",
+    storage: "",
+    display: "",
+    coverage: "",
+    coverageUntil: "",
+    coverRef: "",
+    antivirus: "",
+    addingPerson: false,
+    newName: "",
+    newTitle: "",
+  };
+}
+
+function fromAsset(item: Asset): DeviceDraft {
+  return {
+    ...blankDraft(),
+    id: item.id,
+    assetTag: item.assetTag,
+    name: item.name,
+    serial: item.serial,
+    email: item.email,
+    password: item.password,
+    personId: item.personId ?? "",
+    notes: item.notes,
+    cpu: item.cpu,
+    ram: item.ram,
+    storage: item.storage,
+    display: item.display,
+    coverage: item.coverage,
+    coverageUntil: item.coverageUntil,
+    coverRef: item.coverRef,
+    antivirus: item.category === "laptop" ? item.antivirus : "",
+  };
+}
+
+function hasEntry(draft: DeviceDraft) {
+  return Boolean(
+    draft.id ||
+      draft.assetTag.trim() ||
+      draft.name.trim() ||
+      draft.serial.trim() ||
+      draft.email.trim() ||
+      draft.password.trim() ||
+      draft.notes.trim(),
+  );
+}
+
 export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, onDelete }: AssetFormProps) {
-  const { companies, people, assets, addAsset, updateAsset } = useRegister();
+  const { companies, people, assets, addAsset, addPerson, updateAsset } = useRegister();
   const bodyRef = useRef<HTMLDivElement>(null);
   const [companyId, setCompanyId] = useState(asset?.companyId ?? preset?.companyId ?? defaultCompanyId ?? companies[0]?.id ?? "");
   const [category, setCategory] = useState<Category>(asset?.category ?? preset?.category ?? "laptop");
-  const [assetTag, setAssetTag] = useState(asset?.assetTag ?? "");
-  const [name, setName] = useState(asset?.name ?? "");
-  const [serial, setSerial] = useState(asset?.serial ?? "");
-  const [personId, setPersonId] = useState(asset?.personId ?? preset?.personId ?? "");
-  const [addingPerson, setAddingPerson] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newTitle, setNewTitle] = useState("");
-  const [cpu, setCpu] = useState(asset?.cpu ?? "");
-  const [ram, setRam] = useState(asset?.ram ?? "");
-  const [storage, setStorage] = useState(asset?.storage ?? "");
-  const [display, setDisplay] = useState(asset?.display ?? "");
-  const [coverage, setCoverage] = useState<Coverage | "">(asset ? asset.coverage : "");
-  const [coverageUntil, setCoverageUntil] = useState(asset?.coverageUntil ?? "");
-  const [coverRef, setCoverRef] = useState(asset?.coverRef ?? "");
-  const [antivirus, setAntivirus] = useState<Antivirus | "">(asset?.category === "laptop" ? asset.antivirus : "");
-  const [email, setEmail] = useState(asset?.email ?? "");
-  const [password, setPassword] = useState(asset?.password ?? "");
-  const [notes, setNotes] = useState(asset?.notes ?? "");
+  const [drafts, setDrafts] = useState<Record<Category, DeviceDraft>>(() => {
+    const next = Object.fromEntries(CATEGORY_ORDER.map((item) => [item, blankDraft()])) as Record<Category, DeviceDraft>;
+    if (asset) {
+      const related = assets.filter((item) => item.assetTag.toUpperCase() === asset.assetTag.toUpperCase());
+      for (const item of related.some((row) => row.id === asset.id) ? related : [asset]) next[item.category] = fromAsset(item);
+    } else if (preset?.personId) {
+      const start = preset.category ?? "laptop";
+      next[start] = blankDraft(preset.personId);
+    }
+    return next;
+  });
   const [error, setError] = useState("");
-  const [pieces, setPieces] = useState(() =>
-    asset
-      ? assets
-          .filter((item) => item.assetTag.toUpperCase() === asset.assetTag.toUpperCase() && item.id !== asset.id)
-          .slice()
-          .sort((a, b) => CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category))
-          .map((item) => ({ id: item.id, category: item.category, name: item.name, serial: item.serial }))
-      : [],
-  );
+  const draft = drafts[category];
 
   const roster = people
     .filter((person) => person.companyId === companyId)
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name));
 
+  function patch(partial: Partial<DeviceDraft>) {
+    setDrafts((current) => ({ ...current, [category]: { ...current[category], ...partial } }));
+  }
+
   function changeCompany(nextId: string) {
     setCompanyId(nextId);
-    setPersonId((current) => {
-      const person = people.find((item) => item.id === current);
-      if (person && person.companyId !== nextId) return "";
-      return current;
+    setDrafts((current) => {
+      const next = { ...current };
+      for (const item of CATEGORY_ORDER) {
+        const person = people.find((row) => row.id === current[item].personId);
+        if (person && person.companyId !== nextId) next[item] = { ...current[item], personId: "" };
+      }
+      return next;
     });
   }
 
@@ -73,101 +145,95 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
       fail("Choose a company.");
       return;
     }
-    const tag = assetTag.trim().toUpperCase();
-    if (!tag) {
+    const chosen = CATEGORY_ORDER.filter((item) => hasEntry(drafts[item]));
+    if (chosen.length === 0) {
       fail("Enter the asset tag.");
       return;
     }
-    if (!name.trim()) {
-      fail("Enter the device name.");
-      return;
+    for (const item of chosen) {
+      const row = drafts[item];
+      const label = CATEGORY_LABEL[item].toLowerCase();
+      if (!row.assetTag.trim()) {
+        fail(`Enter the asset tag for the ${label}.`);
+        setCategory(item);
+        return;
+      }
+      if (!row.name.trim()) {
+        fail(`Enter the device name for the ${label}.`);
+        setCategory(item);
+        return;
+      }
+      const tag = row.assetTag.trim().toUpperCase();
+      if (assets.some((existing) => existing.assetTag.toUpperCase() === tag && existing.category === item && existing.id !== row.id)) {
+        fail(`${tag} already has a ${label}.`);
+        setCategory(item);
+        return;
+      }
+      if (item === "laptop" && !row.coverage) {
+        fail("Say whether this laptop is on AMC, brand warranty, or has no cover.");
+        setCategory(item);
+        return;
+      }
+      if (item === "laptop" && row.coverage !== "none" && !row.coverageUntil) {
+        fail("Enter the date the cover ends.");
+        setCategory(item);
+        return;
+      }
+      if (item === "laptop" && row.antivirus !== "installed" && row.antivirus !== "missing") {
+        fail("Say whether Quick Heal is installed.");
+        setCategory(item);
+        return;
+      }
+      if (row.addingPerson && !row.newName.trim()) {
+        fail(`Enter the person's name for the ${label}.`);
+        setCategory(item);
+        return;
+      }
     }
-    if (assets.some((item) => item.assetTag.toUpperCase() === tag && item.category === category && item.id !== asset?.id)) {
-      fail(`${tag} already has a ${CATEGORY_LABEL[category].toLowerCase()}.`);
-      return;
-    }
-    if (category === "laptop" && !coverage) {
-      fail("Say whether this laptop is on AMC, brand warranty, or has no cover.");
-      return;
-    }
-    if (category === "laptop" && coverage !== "none" && !coverageUntil) {
-      fail("Enter the date the cover ends.");
-      return;
-    }
-    if (category === "laptop" && antivirus !== "installed" && antivirus !== "missing") {
-      fail("Say whether Quick Heal is installed.");
-      return;
-    }
-
-    if (addingPerson && !newName.trim()) {
-      fail("Enter the person's name.");
-      return;
-    }
-    if (pieces.some((piece) => !piece.name.trim())) {
-      fail("Enter a name for every device in this set.");
-      return;
-    }
-
-    const draft: AssetDraft = {
-      companyId,
-      personId: addingPerson ? null : personId || null,
-      assetTag: tag,
-      category,
-      name,
-      serial,
-      cpu,
-      ram,
-      storage,
-      display,
-      coverage: coverage || "none",
-      coverageUntil,
-      coverRef,
-      antivirus: category === "laptop" ? (antivirus === "installed" ? "installed" : "missing") : "not_applicable",
-      email,
-      password,
-      notes,
-    };
 
     try {
-      if (asset) {
-        await updateAsset(asset.id, draft);
-        for (const piece of pieces) {
-          const original = assets.find((item) => item.id === piece.id);
-          if (!original) continue;
-          await updateAsset(piece.id, {
-            ...original,
-            companyId,
-            personId: draft.personId,
-            assetTag: tag,
-            name: piece.name,
-            serial: piece.serial,
-            email,
-            password,
-          });
+      const createdPeople = new Map<string, string>();
+      for (const item of chosen) {
+        const row = drafts[item];
+        let personId = row.addingPerson ? null : row.personId || null;
+        if (row.addingPerson) {
+          const key = `${row.newName.trim().toLowerCase()}|${row.newTitle.trim().toLowerCase()}`;
+          const known = createdPeople.get(key);
+          personId = known ?? (await addPerson({ companyId, name: row.newName.trim(), designation: row.newTitle.trim() })).id;
+          createdPeople.set(key, personId);
         }
-      } else await addAsset(draft, addingPerson ? { name: newName, designation: newTitle } : undefined);
-      onDone(asset ? "Device updated" : "Device added");
+        const next: AssetDraft = {
+          companyId,
+          personId,
+          assetTag: row.assetTag.trim().toUpperCase(),
+          category: item,
+          name: row.name,
+          serial: row.serial,
+          cpu: row.cpu,
+          ram: row.ram,
+          storage: row.storage,
+          display: row.display,
+          coverage: row.coverage || "none",
+          coverageUntil: row.coverageUntil,
+          coverRef: row.coverRef,
+          antivirus: item === "laptop" ? (row.antivirus === "installed" ? "installed" : "missing") : "not_applicable",
+          email: row.email,
+          password: row.password,
+          notes: row.notes,
+        };
+        if (row.id) await updateAsset(row.id, next);
+        else await addAsset(next);
+      }
+      onDone(chosen.length === 1 ? (asset ? "Device updated" : "Device added") : `${chosen.length} devices saved`);
     } catch (reason) {
       fail(saveMessage(reason));
     }
   }
 
   const serialLabel = category === "phone" ? "IMEI or serial" : "Serial number";
-  const tagKey = assetTag.trim().toUpperCase();
-  const tagMates = assets.filter((item) => item.assetTag.toUpperCase() === tagKey && item.id !== asset?.id);
-  const mate = tagMates[0];
-  const matePerson = mate?.personId ? people.find((person) => person.id === mate.personId) : undefined;
-
-  function adoptTag() {
-    const next = assetTag.trim().toUpperCase();
-    const found = assets.find((item) => item.assetTag.toUpperCase() === next && item.id !== asset?.id);
-    if (!found) return;
-    setCompanyId(found.companyId);
-    setPersonId(found.personId ?? "");
-  }
 
   return (
-    <Drawer kicker={asset ? asset.assetTag : "New device"} title={asset ? (pieces.length ? "Edit set" : "Edit device") : "Add device"} onClose={onClose}>
+    <Drawer kicker={asset ? asset.assetTag : "New device"} title={asset ? "Edit device" : "Add device"} onClose={onClose}>
       <form className="drawer-form" onSubmit={onSubmit} autoComplete="off">
         <div className="drawer-body" ref={bodyRef}>
           {error && (
@@ -189,7 +255,6 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
                   ))}
                 </select>
               </label>
-              {pieces.length === 0 && (
               <div>
                 <span className="field">
                   <span>Device</span>
@@ -201,60 +266,33 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
                     </button>
                   ))}
                 </div>
+                <p className="help">Each type keeps its own tag, name, mail, password, and holder.</p>
               </div>
-              )}
               <div className="form-grid">
                 <label className="field">
                   <span>Asset tag</span>
-                  <input value={assetTag} onChange={(event) => setAssetTag(event.target.value)} onBlur={adoptTag} placeholder="RGL-LT-1042" maxLength={24} />
-                  {!asset && mate && (
-                    <p className="help">
-                      {tagKey} is already {matePerson ? `${matePerson.name}'s` : "an in-stock"} set. This {CATEGORY_LABEL[category].toLowerCase()} joins that set.
-                    </p>
-                  )}
+                  <input value={draft.assetTag} onChange={(event) => patch({ assetTag: event.target.value })} placeholder="RGL-LT-1042" maxLength={24} />
                 </label>
                 <label className="field">
-                  <span>{pieces.length ? `${CATEGORY_LABEL[category]} name` : "Device name"}</span>
-                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder="ThinkPad E14 Gen 5" />
+                  <span>Device name</span>
+                  <input value={draft.name} onChange={(event) => patch({ name: event.target.value })} placeholder="ThinkPad E14 Gen 5" />
                 </label>
                 <label className="field wide">
                   <span>{serialLabel}</span>
-                  <input value={serial} onChange={(event) => setSerial(event.target.value)} />
+                  <input value={draft.serial} onChange={(event) => patch({ serial: event.target.value })} />
                 </label>
                 <label className="field">
                   <span>Mail ID</span>
-                  <input type="text" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="off" placeholder="name@company.com" />
+                  <input type="text" value={draft.email} onChange={(event) => patch({ email: event.target.value })} autoComplete="off" placeholder="name@company.com" />
                 </label>
                 <label className="field">
                   <span>Password</span>
-                  <input type="text" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" />
+                  <input type="text" value={draft.password} onChange={(event) => patch({ password: event.target.value })} autoComplete="off" />
                 </label>
               </div>
-              {pieces.map((piece) => (
-                <div className="form-grid" key={piece.id}>
-                  <label className="field">
-                    <span>{CATEGORY_LABEL[piece.category]} name</span>
-                    <input
-                      value={piece.name}
-                      onChange={(event) => setPieces((current) => current.map((item) => (item.id === piece.id ? { ...item, name: event.target.value } : item)))}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{piece.category === "phone" ? "IMEI or serial" : "Serial number"}</span>
-                    <input
-                      value={piece.serial}
-                      onChange={(event) => setPieces((current) => current.map((item) => (item.id === piece.id ? { ...item, serial: event.target.value } : item)))}
-                    />
-                  </label>
-                </div>
-              ))}
               <label className="field">
                 <span>Held by</span>
-                <select
-                  value={personId}
-                  disabled={addingPerson}
-                  onChange={(event) => setPersonId(event.target.value)}
-                >
+                <select value={draft.personId} disabled={draft.addingPerson} onChange={(event) => patch({ personId: event.target.value })}>
                   <option value="">In stock — not with a person</option>
                   {roster.map((person) => (
                     <option key={person.id} value={person.id}>
@@ -264,20 +302,20 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
                   ))}
                 </select>
               </label>
-              {addingPerson && (
+              {draft.addingPerson && (
                 <div className="form-grid">
                   <label className="field">
                     <span>New person</span>
-                    <input value={newName} onChange={(event) => setNewName(event.target.value)} />
+                    <input value={draft.newName} onChange={(event) => patch({ newName: event.target.value })} />
                   </label>
                   <label className="field">
                     <span>Designation</span>
-                    <input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} />
+                    <input value={draft.newTitle} onChange={(event) => patch({ newTitle: event.target.value })} />
                   </label>
                 </div>
               )}
-              <button type="button" className="text-btn" onClick={() => setAddingPerson((value) => !value)}>
-                {addingPerson ? "Choose someone already listed" : "Add a person in this company"}
+              <button type="button" className="text-btn" onClick={() => patch({ addingPerson: !draft.addingPerson })}>
+                {draft.addingPerson ? "Choose someone already listed" : "Add a person in this company"}
               </button>
 
               {category === "laptop" && (
@@ -285,19 +323,19 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
                   <div className="form-grid">
                     <label className="field">
                       <span>Processor</span>
-                      <input value={cpu} onChange={(event) => setCpu(event.target.value)} placeholder="Intel Core i5-1335U" />
+                      <input value={draft.cpu} onChange={(event) => patch({ cpu: event.target.value })} placeholder="Intel Core i5-1335U" />
                     </label>
                     <label className="field">
                       <span>Memory</span>
-                      <input value={ram} onChange={(event) => setRam(event.target.value)} placeholder="16 GB" />
+                      <input value={draft.ram} onChange={(event) => patch({ ram: event.target.value })} placeholder="16 GB" />
                     </label>
                     <label className="field">
                       <span>Storage</span>
-                      <input value={storage} onChange={(event) => setStorage(event.target.value)} placeholder="512 GB SSD" />
+                      <input value={draft.storage} onChange={(event) => patch({ storage: event.target.value })} placeholder="512 GB SSD" />
                     </label>
                     <label className="field">
                       <span>Display</span>
-                      <input value={display} onChange={(event) => setDisplay(event.target.value)} placeholder="14 inch" />
+                      <input value={draft.display} onChange={(event) => patch({ display: event.target.value })} placeholder="14 inch" />
                     </label>
                   </div>
                   <div>
@@ -312,21 +350,21 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
                           ["none", "No cover"],
                         ] as const
                       ).map(([value, label]) => (
-                        <button key={value} type="button" className={coverage === value ? "on" : undefined} aria-pressed={coverage === value} onClick={() => setCoverage(value)}>
+                        <button key={value} type="button" className={draft.coverage === value ? "on" : undefined} aria-pressed={draft.coverage === value} onClick={() => patch({ coverage: value })}>
                           {label}
                         </button>
                       ))}
                     </div>
                   </div>
-                  {coverage !== "none" && coverage !== "" && (
+                  {draft.coverage !== "none" && draft.coverage !== "" && (
                     <div className="form-grid">
                       <label className="field">
                         <span>Cover ends</span>
-                        <input type="date" value={coverageUntil} onChange={(event) => setCoverageUntil(event.target.value)} />
+                        <input type="date" value={draft.coverageUntil} onChange={(event) => patch({ coverageUntil: event.target.value })} />
                       </label>
                       <label className="field">
                         <span>Reference</span>
-                        <input value={coverRef} onChange={(event) => setCoverRef(event.target.value)} placeholder="AMC contract or warranty name" />
+                        <input value={draft.coverRef} onChange={(event) => patch({ coverRef: event.target.value })} placeholder="AMC contract or warranty name" />
                       </label>
                     </div>
                   )}
@@ -335,10 +373,10 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
                       <span>Quick Heal</span>
                     </span>
                     <div className="segment" role="group" aria-label="Quick Heal">
-                      <button type="button" className={antivirus === "installed" ? "on" : undefined} aria-pressed={antivirus === "installed"} onClick={() => setAntivirus("installed")}>
+                      <button type="button" className={draft.antivirus === "installed" ? "on" : undefined} aria-pressed={draft.antivirus === "installed"} onClick={() => patch({ antivirus: "installed" })}>
                         Installed
                       </button>
-                      <button type="button" className={antivirus === "missing" ? "on" : undefined} aria-pressed={antivirus === "missing"} onClick={() => setAntivirus("missing")}>
+                      <button type="button" className={draft.antivirus === "missing" ? "on" : undefined} aria-pressed={draft.antivirus === "missing"} onClick={() => patch({ antivirus: "missing" })}>
                         Not installed
                       </button>
                     </div>
@@ -348,7 +386,7 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
               )}
               <label className="field">
                 <span>Notes</span>
-                <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} />
+                <textarea value={draft.notes} onChange={(event) => patch({ notes: event.target.value })} rows={3} />
               </label>
             </>
           )}

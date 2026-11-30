@@ -127,7 +127,6 @@ export function createRegister(db: Database) {
         await assertAssetLinks(sql, draft);
         await assertTagFree(sql, draft.assetTag, draft.category);
         const asset = await insertAsset(sql, draft);
-        await alignTag(sql, draft.assetTag, draft.companyId, draft.personId, asset.updatedAt);
         return asset;
       });
     },
@@ -168,7 +167,6 @@ export function createRegister(db: Database) {
             updatedAt,
           ],
         );
-        await alignTag(sql, draft.assetTag, draft.companyId, draft.personId, updatedAt);
         const saved = result.rows[0];
         if (!saved) throw new HttpError(404, "That device is not on the register.");
         return mapAsset(saved);
@@ -283,13 +281,6 @@ async function assertAssetLinks(sql: Sql, draft: AssetDraft) {
 async function assertTagFree(sql: Sql, tag: string, category: Category, exceptId?: string) {
   const result = await sql.query<{ id: string }>("SELECT id FROM assets WHERE asset_tag = $1 AND category = $2 AND id <> $3", [tag, category, exceptId ?? ""]);
   if (result.rows[0]) throw new HttpError(409, `${tag} already has a ${CATEGORY_LABEL[category].toLowerCase()}.`);
-}
-
-async function alignTag(sql: Sql, tag: string, companyId: string, personId: string | null, updatedAt: string) {
-  await sql.query(
-    "UPDATE assets SET company_id = $2, person_id = $3, updated_at = $4 WHERE asset_tag = $1 AND (company_id <> $2 OR person_id IS DISTINCT FROM $3)",
-    [tag, companyId, personId, updatedAt],
-  );
 }
 
 async function maybeCreatePerson(sql: Sql, row: Record<string, unknown>, companyId: string) {
