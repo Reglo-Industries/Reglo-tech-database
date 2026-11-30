@@ -1,7 +1,8 @@
-import { Buildings, Laptop, List, SquaresFour, UsersThree, X } from "@phosphor-icons/react";
+import { Buildings, Certificate, Laptop, List, SquaresFour, UsersThree, X } from "@phosphor-icons/react";
 import { useState } from "react";
 import { sortCompanies } from "../logic";
 import { useRegister } from "../store";
+import type { SessionUser } from "../session";
 import type { View } from "../types";
 import { GroupMark, Mark, PlusMark } from "./Mark";
 
@@ -10,6 +11,7 @@ const NAV: { id: View; label: string; icon: typeof SquaresFour }[] = [
   { id: "assets", label: "Assets", icon: Laptop },
   { id: "people", label: "People", icon: UsersThree },
   { id: "companies", label: "Companies", icon: Buildings },
+  { id: "licenses", label: "Licenses", icon: Certificate },
 ];
 
 type SidebarProps = {
@@ -22,9 +24,11 @@ type SidebarProps = {
   onExport: () => void;
   onImportFile: (file: File) => void;
   onReset: () => void;
+  user: SessionUser;
+  onSignOut: () => void;
 };
 
-export function Sidebar({ view, companyId, onView, onCompany, onHome, onAddCompany, onExport, onImportFile, onReset }: SidebarProps) {
+export function Sidebar({ view, companyId, onView, onCompany, onHome, onAddCompany, onExport, onImportFile, onReset, user, onSignOut }: SidebarProps) {
   const { companies, assets, storageError } = useRegister();
   const ordered = sortCompanies(companies);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -53,7 +57,7 @@ export function Sidebar({ view, companyId, onView, onCompany, onHome, onAddCompa
         </nav>
       </div>
 
-      <div>
+      <div className="side-scroll">
         <p className="side-label">Companies</p>
         <div className="company-block">
           <button type="button" className={companyId === "all" ? "co active" : "co"} onClick={() => onCompany("all")}>
@@ -118,6 +122,12 @@ export function Sidebar({ view, companyId, onView, onCompany, onHome, onAddCompa
         </label>
         <button type="button" onClick={onReset}>
           Restore sample
+        </button>
+      </div>
+      <div className="side-account">
+        <p className="side-note">{user.email}<br />Super admin</p>
+        <button type="button" className="log-out" onClick={onSignOut}>
+          Log out
         </button>
       </div>
     </aside>
@@ -208,6 +218,9 @@ export function Sidebar({ view, companyId, onView, onCompany, onHome, onAddCompa
             }}
           >
             Restore sample
+          </button>
+          <button type="button" className="btn ghost" onClick={() => { setToolsOpen(false); onSignOut(); }}>
+            Log out
           </button>
         </div>
       </div>

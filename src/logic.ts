@@ -39,14 +39,6 @@ export type CoverageInfo = {
   soon: boolean;
 };
 
-export function uid() {
-  return crypto.randomUUID();
-}
-
-export function now() {
-  return new Date().toISOString();
-}
-
 export function plural(count: number, singular: string, pluralLabel = `${singular}s`) {
   return `${count} ${count === 1 ? singular : pluralLabel}`;
 }
@@ -161,6 +153,22 @@ export function attentionAssets(assets: Asset[]) {
     .sort((a, b) => attentionRank(b.reasons) - attentionRank(a.reasons) || a.asset.assetTag.localeCompare(b.asset.assetTag));
 }
 
+export function groupAssets(assets: Asset[]) {
+  const order: string[] = [];
+  const groups = new Map<string, Asset[]>();
+  for (const asset of assets) {
+    const list = groups.get(asset.assetTag);
+    if (list) list.push(asset);
+    else {
+      order.push(asset.assetTag);
+      groups.set(asset.assetTag, [asset]);
+    }
+  }
+  return order.map((tag) =>
+    groups.get(tag)!.slice().sort((a, b) => CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) || a.name.localeCompare(b.name)),
+  );
+}
+
 export function indexById<T extends { id: string }>(rows: T[]) {
   return new Map(rows.map((row) => [row.id, row]));
 }
@@ -176,6 +184,8 @@ export function normalizeAsset(draft: AssetDraft): AssetDraft {
     assetTag: draft.assetTag.trim().toUpperCase(),
     name: draft.name.trim(),
     serial: draft.serial.trim(),
+    email: draft.email.trim(),
+    password: draft.password.trim(),
     notes: draft.notes.trim(),
   };
   if (draft.category !== "laptop") {
@@ -231,7 +241,7 @@ export function filterAssets(assets: Asset[], people: Person[], filters: AssetFi
     if (filters.antivirus === "missing" && !(asset.category === "laptop" && asset.antivirus !== "installed")) return false;
     if (!query) return true;
     const person = people.find((item) => item.id === asset.personId);
-    const haystack = [asset.assetTag, asset.name, asset.serial, asset.cpu, asset.ram, asset.storage, asset.display, asset.notes, asset.coverRef, person?.name, person?.designation, specLine(asset)]
+    const haystack = [asset.assetTag, asset.name, asset.serial, asset.email, asset.cpu, asset.ram, asset.storage, asset.display, asset.notes, asset.coverRef, person?.name, person?.designation, specLine(asset)]
       .join(" ")
       .toLowerCase();
     return haystack.includes(query);
@@ -275,10 +285,12 @@ export function parseRegister(text: string): RegisterState {
   if (parsed.assets.some((asset) => !asset.id || !asset.assetTag || !asset.companyId)) {
     throw new Error("A device in that file is incomplete.");
   }
+  const licenses = Array.isArray(parsed.licenses) ? parsed.licenses : [];
   return {
     companies: parsed.companies,
     people: parsed.people,
     assets: parsed.assets,
+    licenses,
   };
 }
 

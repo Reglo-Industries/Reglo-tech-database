@@ -20,6 +20,8 @@ function asset(row: Pick<Asset, "id" | "companyId" | "category" | "assetTag" | "
     coverageUntil: "",
     coverRef: "",
     antivirus: row.category === "laptop" ? "missing" : "not_applicable",
+    email: "",
+    password: "",
     notes: "",
     ...row,
   };
@@ -376,6 +378,7 @@ const SEED: RegisterState = {
       updatedAt: "2026-11-14T05:48:00.000Z",
     }),
   ],
+  licenses: [],
 };
 
 export function cloneSeed(): RegisterState {

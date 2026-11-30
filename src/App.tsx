@@ -1,21 +1,25 @@
 import { useEffect, useState } from "react";
 import { AssetForm } from "./components/AssetForm";
 import { CompanyForm } from "./components/CompanyForm";
+import { LicenseForm } from "./components/LicenseForm";
 import { PersonForm } from "./components/PersonForm";
 import { Sidebar } from "./components/Sidebar";
 import { saveMessage } from "./api";
 import { downloadRegister, EMPTY_FILTERS, parseRegister, type AssetFilters } from "./logic";
 import { useRegister } from "./store";
-import type { Asset, AssetPreset, Company, Person, View } from "./types";
+import type { SessionUser } from "./session";
+import type { Asset, AssetPreset, Company, License, Person, View } from "./types";
 import { Assets } from "./views/Assets";
 import { Companies } from "./views/Companies";
+import { Licenses } from "./views/Licenses";
 import { Overview } from "./views/Overview";
 import { People } from "./views/People";
 
 type Panel =
   | { kind: "asset"; asset: Asset | null; preset?: AssetPreset }
   | { kind: "person"; person: Person | null }
-  | { kind: "company"; company: Company | null };
+  | { kind: "company"; company: Company | null }
+  | { kind: "license"; license: License | null };
 
 type ConfirmState = {
   title: string;
@@ -29,9 +33,10 @@ const VIEW_TITLE: Record<View, string> = {
   assets: "Assets",
   people: "People",
   companies: "Companies",
+  licenses: "Licenses",
 };
 
-export function App() {
+export function App({ user, onSignOut }: { user: SessionUser; onSignOut: () => void }) {
   const register = useRegister();
   const [view, setView] = useState<View>("overview");
   const [companyId, setCompanyId] = useState("all");
@@ -101,6 +106,21 @@ export function App() {
     });
   }
 
+  function askDeleteSet(group: Asset[]) {
+    const tag = group[0]?.assetTag ?? "this set";
+    const names = group.map((asset) => asset.name).join(", ");
+    setConfirm({
+      title: `Delete ${tag}?`,
+      body: group.length > 1 ? `${names} share this tag and will leave the register together.` : `${names} will leave the register. This can be undone only if you still have an export.`,
+      confirmLabel: "Delete",
+      run: async () => {
+        for (const asset of group) await register.deleteAsset(asset.id);
+        setPanel(null);
+        setToast(`${tag} deleted`);
+      },
+    });
+  }
+
   function askDeletePerson(person: Person) {
     const count = register.assets.filter((asset) => asset.personId === person.id).length;
     setConfirm({
@@ -111,6 +131,19 @@ export function App() {
         await register.deletePerson(person.id);
         setPanel(null);
         setToast(`${person.name} removed`);
+      },
+    });
+  }
+
+  function askDeleteLicense(license: License) {
+    setConfirm({
+      title: `Delete ${license.holder}?`,
+      body: license.category ? `${license.category} will leave the licence list.` : "This subscription will leave the licence list.",
+      confirmLabel: "Delete",
+      run: async () => {
+        await register.deleteLicense(license.id);
+        setPanel(null);
+        setToast(`${license.holder} deleted`);
       },
     });
   }
@@ -162,8 +195,10 @@ export function App() {
           setCompanyId("all");
         }}
         onAddCompany={() => setPanel({ kind: "company", company: null })}
-        onExport={() => downloadRegister({ companies: register.companies, people: register.people, assets: register.assets })}
+        onExport={() => downloadRegister({ companies: register.companies, people: register.people, assets: register.assets, licenses: register.licenses })}
         onImportFile={(file) => void onImportFile(file)}
+        user={user}
+        onSignOut={onSignOut}
         onReset={() =>
           setConfirm({
             title: "Restore the sample register?",
@@ -199,9 +234,10 @@ export function App() {
             companyId={companyId}
             filters={filters}
             setFilters={setFilters}
+            onCompany={setCompanyId}
             onCreate={() => setPanel({ kind: "asset", asset: null })}
             onEdit={(asset) => setPanel({ kind: "asset", asset })}
-            onDelete={askDeleteAsset}
+            onDelete={askDeleteSet}
           />
         )}
         {view === "people" && (
@@ -224,6 +260,13 @@ export function App() {
               setCompanyId(id);
               setView("assets");
             }}
+          />
+        )}
+        {view === "licenses" && (
+          <Licenses
+            onCreate={() => setPanel({ kind: "license", license: null })}
+            onEdit={(license) => setPanel({ kind: "license", license })}
+            onDelete={askDeleteLicense}
           />
         )}
       </main>
@@ -265,6 +308,18 @@ export function App() {
             setToast(message);
           }}
           onDelete={panel.company ? () => askDeleteCompany(panel.company as Company) : undefined}
+        />
+      )}
+      {panel?.kind === "license" && (
+        <LicenseForm
+          key={panel.license?.id ?? "new-license"}
+          license={panel.license}
+          onClose={() => setPanel(null)}
+          onDone={(message) => {
+            setPanel(null);
+            setToast(message);
+          }}
+          onDelete={panel.license ? () => askDeleteLicense(panel.license as License) : undefined}
         />
       )}
 

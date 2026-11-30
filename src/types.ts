@@ -1,4 +1,4 @@
-export type View = "overview" | "assets" | "people" | "companies";
+export type View = "overview" | "assets" | "people" | "companies" | "licenses";
 
 export type Category = "laptop" | "mouse" | "phone" | "charger" | "other";
 
@@ -41,7 +41,22 @@ export type Asset = {
   coverageUntil: string;
   coverRef: string;
   antivirus: Antivirus;
+  email: string;
+  password: string;
   notes: string;
+  updatedAt: string;
+};
+
+export type License = {
+  id: string;
+  holder: string;
+  category: string;
+  plan: string;
+  seats: string;
+  amount: string;
+  expiresOn: string;
+  card: string;
+  sortOrder: number;
   updatedAt: string;
 };
 
@@ -49,6 +64,7 @@ export type RegisterState = {
   companies: Company[];
   people: Person[];
   assets: Asset[];
+  licenses: License[];
 };
 
 export type RegisterFile = RegisterState & {
@@ -59,6 +75,7 @@ export type RegisterFile = RegisterState & {
 export type CompanyDraft = Omit<Company, "id" | "updatedAt">;
 export type PersonDraft = Omit<Person, "id" | "updatedAt">;
 export type AssetDraft = Omit<Asset, "id" | "updatedAt">;
+export type LicenseDraft = Omit<License, "id" | "updatedAt" | "sortOrder">;
 
 export type AssetPreset = {
   companyId?: string;

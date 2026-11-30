@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { normalizeAsset } from "../src/logic";
+import { CATEGORY_LABEL, normalizeAsset } from "../src/logic";
 import { cloneSeed } from "../src/seed";
-import type { Antivirus, Asset, AssetDraft, Category, Company, CompanyDraft, Coverage, Person, PersonDraft, RegisterState } from "../src/types";
+import type { Antivirus, Asset, AssetDraft, Category, Company, CompanyDraft, Coverage, License, LicenseDraft, Person, PersonDraft, RegisterState } from "../src/types";
 import type { Database, Sql } from "./db";
 import { HttpError } from "./errors";
 
@@ -43,22 +43,17 @@ type AssetRow = {
   coverage_until: string;
   cover_ref: string;
   antivirus: Antivirus;
+  email: string;
+  password: string;
   notes: string;
   updated_at: Date | string;
 };
 
-export type RegisterDocument = RegisterState & { version: 1; justSeeded: boolean };
-
 export function createRegister(db: Database) {
-  let pendingSeedNotice = false;
-
   return {
-    async prepare() {
-      pendingSeedNotice = false;
-    },
     async read() {
       const state = await fetchState(db);
-      return { version: 1 as const, justSeeded: pendingSeedNotice, ...state };
+      return { version: 1 as const, ...state };
     },
     createCompany(input: unknown) {
       return db.tx(async (sql) => {
@@ -67,7 +62,6 @@ export function createRegister(db: Database) {
         const updatedAt = new Date().toISOString();
         if (draft.isParent) await clearParent(sql);
         const row = await insertCompany(sql, { ...draft, id, updatedAt });
-        pendingSeedNotice = false;
         return mapCompany(row);
       });
     },
@@ -85,19 +79,16 @@ export function createRegister(db: Database) {
         );
         const row = result.rows[0];
         if (!row) throw new HttpError(404, "That company is not on the register.");
-        pendingSeedNotice = false;
         return mapCompany(row);
       });
     },
     async deleteCompany(id: string) {
       const result = await db.query<{ id: string }>("DELETE FROM companies WHERE id = $1 RETURNING id", [id]);
       if (!result.rows[0]) throw new HttpError(404, "That company is not on the register.");
-      pendingSeedNotice = false;
     },
     createPerson(input: unknown) {
       return db.tx(async (sql) => {
         const person = await insertPerson(sql, cleanPerson(input));
-        pendingSeedNotice = false;
         return person;
       });
     },
@@ -117,7 +108,6 @@ export function createRegister(db: Database) {
         }
         const saved = result.rows[0];
         if (!saved) throw new HttpError(404, "That person is not on the register.");
-        pendingSeedNotice = false;
         return mapPerson(saved);
       });
     },
@@ -127,7 +117,6 @@ export function createRegister(db: Database) {
         await sql.query("UPDATE assets SET person_id = NULL, updated_at = $2 WHERE person_id = $1", [id, updatedAt]);
         const result = await sql.query<{ id: string }>("DELETE FROM people WHERE id = $1 RETURNING id", [id]);
         if (!result.rows[0]) throw new HttpError(404, "That person is not on the register.");
-        pendingSeedNotice = false;
       });
     },
     createAsset(input: unknown) {
@@ -136,9 +125,9 @@ export function createRegister(db: Database) {
         const created = await maybeCreatePerson(sql, row, text(row.companyId).trim());
         const draft = cleanAsset({ ...row, personId: created?.id ?? row.personId, companyId: text(row.companyId).trim() });
         await assertAssetLinks(sql, draft);
-        await assertTagFree(sql, draft.assetTag);
+        await assertTagFree(sql, draft.assetTag, draft.category);
         const asset = await insertAsset(sql, draft);
-        pendingSeedNotice = false;
+        await alignTag(sql, draft.assetTag, draft.companyId, draft.personId, asset.updatedAt);
         return asset;
       });
     },
@@ -148,13 +137,13 @@ export function createRegister(db: Database) {
         if (!existing.rows[0]) throw new HttpError(404, "That device is not on the register.");
         const draft = cleanAsset(input);
         await assertAssetLinks(sql, draft);
-        await assertTagFree(sql, draft.assetTag, id);
+        await assertTagFree(sql, draft.assetTag, draft.category, id);
         const updatedAt = new Date().toISOString();
         const result = await sql.query<AssetRow>(
           `UPDATE assets SET
              company_id = $2, person_id = $3, asset_tag = $4, category = $5, name = $6, serial = $7,
              cpu = $8, ram = $9, storage = $10, display = $11, coverage = $12, coverage_until = $13,
-             cover_ref = $14, antivirus = $15, notes = $16, updated_at = $17
+             cover_ref = $14, antivirus = $15, notes = $16, email = $17, password = $18, updated_at = $19
            WHERE id = $1
            RETURNING *`,
           [
@@ -174,19 +163,57 @@ export function createRegister(db: Database) {
             draft.coverRef,
             draft.antivirus,
             draft.notes,
+            draft.email,
+            draft.password,
             updatedAt,
           ],
         );
+        await alignTag(sql, draft.assetTag, draft.companyId, draft.personId, updatedAt);
         const saved = result.rows[0];
         if (!saved) throw new HttpError(404, "That device is not on the register.");
-        pendingSeedNotice = false;
         return mapAsset(saved);
       });
     },
     async deleteAsset(id: string) {
       const result = await db.query<{ id: string }>("DELETE FROM assets WHERE id = $1 RETURNING id", [id]);
       if (!result.rows[0]) throw new HttpError(404, "That device is not on the register.");
-      pendingSeedNotice = false;
+    },
+    createLicense(input: unknown) {
+      return db.tx(async (sql) => {
+        const draft = cleanLicense(input);
+        const order = await sql.query<{ next: number | string }>("SELECT COALESCE(MAX(sort_order), 0) + 1 AS next FROM licenses");
+        const license: License = {
+          ...draft,
+          sortOrder: Number(order.rows[0]?.next ?? 1),
+          id: randomUUID(),
+          updatedAt: new Date().toISOString(),
+        };
+        await insertLicenseRow(sql, license);
+        return license;
+      });
+    },
+    updateLicense(id: string, input: unknown) {
+      return db.tx(async (sql) => {
+        const existing = await sql.query<LicenseRow>("SELECT * FROM licenses WHERE id = $1", [id]);
+        const current = existing.rows[0];
+        if (!current) throw new HttpError(404, "That licence is not on the register.");
+        const draft = cleanLicense(input);
+        const updatedAt = new Date().toISOString();
+        const result = await sql.query<LicenseRow>(
+          `UPDATE licenses
+           SET holder = $2, category = $3, plan = $4, seats = $5, amount = $6, expires_on = $7, card = $8, updated_at = $9
+           WHERE id = $1
+           RETURNING *`,
+          [id, draft.holder, draft.category, draft.plan, draft.seats, draft.amount, draft.expiresOn, draft.card, updatedAt],
+        );
+        const saved = result.rows[0];
+        if (!saved) throw new HttpError(404, "That licence is not on the register.");
+        return mapLicense(saved);
+      });
+    },
+    async deleteLicense(id: string) {
+      const result = await db.query<{ id: string }>("DELETE FROM licenses WHERE id = $1 RETURNING id", [id]);
+      if (!result.rows[0]) throw new HttpError(404, "That licence is not on the register.");
     },
     replace(input: unknown) {
       return db.tx(async (sql) => {
@@ -197,7 +224,10 @@ export function createRegister(db: Database) {
         for (const company of next.companies) await insertCompany(sql, company);
         for (const person of next.people) await insertPersonRow(sql, person);
         for (const asset of next.assets) await insertAssetRow(sql, asset);
-        pendingSeedNotice = false;
+        if (next.licenses) {
+          await sql.query("DELETE FROM licenses");
+          for (const license of next.licenses) await insertLicenseRow(sql, license);
+        }
         return fetchState(sql);
       });
     },
@@ -210,7 +240,6 @@ export function createRegister(db: Database) {
         for (const company of next.companies) await insertCompany(sql, company);
         for (const person of next.people) await insertPersonRow(sql, person);
         for (const asset of next.assets) await insertAssetRow(sql, asset);
-        pendingSeedNotice = false;
         return fetchState(sql);
       });
     },
@@ -221,10 +250,12 @@ async function fetchState(sql: Sql): Promise<RegisterState> {
   const companies = await sql.query<CompanyRow>("SELECT * FROM companies ORDER BY is_parent DESC, short_name ASC");
   const people = await sql.query<PersonRow>("SELECT * FROM people ORDER BY name ASC");
   const assets = await sql.query<AssetRow>("SELECT * FROM assets ORDER BY updated_at DESC");
+  const licenses = await sql.query<LicenseRow>("SELECT * FROM licenses ORDER BY sort_order ASC, holder ASC");
   return {
     companies: companies.rows.map(mapCompany),
     people: people.rows.map(mapPerson),
     assets: assets.rows.map(mapAsset),
+    licenses: licenses.rows.map(mapLicense),
   };
 }
 
@@ -249,9 +280,16 @@ async function assertAssetLinks(sql: Sql, draft: AssetDraft) {
   if (person.rows[0].company_id !== draft.companyId) throw new HttpError(400, "That person is not in this company.");
 }
 
-async function assertTagFree(sql: Sql, tag: string, exceptId?: string) {
-  const result = await sql.query<{ asset_tag: string }>("SELECT asset_tag FROM assets WHERE asset_tag = $1 AND id <> $2", [tag, exceptId ?? ""]);
-  if (result.rows[0]) throw new HttpError(409, `${tag} is already on the register.`);
+async function assertTagFree(sql: Sql, tag: string, category: Category, exceptId?: string) {
+  const result = await sql.query<{ id: string }>("SELECT id FROM assets WHERE asset_tag = $1 AND category = $2 AND id <> $3", [tag, category, exceptId ?? ""]);
+  if (result.rows[0]) throw new HttpError(409, `${tag} already has a ${CATEGORY_LABEL[category].toLowerCase()}.`);
+}
+
+async function alignTag(sql: Sql, tag: string, companyId: string, personId: string | null, updatedAt: string) {
+  await sql.query(
+    "UPDATE assets SET company_id = $2, person_id = $3, updated_at = $4 WHERE asset_tag = $1 AND (company_id <> $2 OR person_id IS DISTINCT FROM $3)",
+    [tag, companyId, personId, updatedAt],
+  );
 }
 
 async function maybeCreatePerson(sql: Sql, row: Record<string, unknown>, companyId: string) {
@@ -299,11 +337,10 @@ async function insertAssetRow(sql: Sql, asset: Asset) {
   const result = await sql.query<AssetRow>(
     `INSERT INTO assets (
        id, company_id, person_id, asset_tag, category, name, serial, cpu, ram, storage, display,
-       coverage, coverage_until, cover_ref, antivirus, notes, updated_at
+       coverage, coverage_until, cover_ref, antivirus, notes, email, password, updated_at
      ) VALUES (
-       $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
-     )
-     RETURNING *`,
+       $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+     )`,
     [
       asset.id,
       asset.companyId,
@@ -321,17 +358,20 @@ async function insertAssetRow(sql: Sql, asset: Asset) {
       asset.coverRef,
       asset.antivirus,
       asset.notes,
+      asset.email,
+      asset.password,
       asset.updatedAt,
     ],
   );
   return result.rows[0];
 }
 
-function cleanRegister(input: unknown): RegisterState {
+function cleanRegister(input: unknown): Omit<RegisterState, "licenses"> & { licenses: License[] | null } {
   const row = asRecord(input, "That file");
   if (row.version !== 1 || !Array.isArray(row.companies) || !Array.isArray(row.people) || !Array.isArray(row.assets)) {
     throw new HttpError(400, "That file is not a Reglo register.");
   }
+  const replaceLicenses = Array.isArray(row.licenses);
   const companies = row.companies.map((item) => {
     const record = asRecord(item, "A company");
     const id = requireId(record.id, "A company in that file is missing a name.");
@@ -368,10 +408,23 @@ function cleanRegister(input: unknown): RegisterState {
   if (assetIds.size !== assets.length) throw new HttpError(400, "Two devices in that file share an id.");
   const tags = new Set<string>();
   for (const asset of assets) {
-    if (tags.has(asset.assetTag)) throw new HttpError(400, `${asset.assetTag} is already on the register.`);
-    tags.add(asset.assetTag);
+    const key = `${asset.assetTag}\n${asset.category}`;
+    if (tags.has(key)) throw new HttpError(400, `${asset.assetTag} already has a ${CATEGORY_LABEL[asset.category].toLowerCase()}.`);
+    tags.add(key);
   }
-  return { companies, people, assets };
+
+  const licenses = replaceLicenses
+    ? (row.licenses as unknown[]).map((item) => {
+        const record = asRecord(item, "A licence");
+        const id = requireId(record.id, "A licence in that file is incomplete.");
+        return { ...cleanLicense(record), id, sortOrder: numberValue(record.sortOrder), updatedAt: keptStamp(record.updatedAt) };
+      })
+    : null;
+  if (licenses) {
+    const licenseIds = new Set(licenses.map((license) => license.id));
+    if (licenseIds.size !== licenses.length) throw new HttpError(400, "Two licences in that file share an id.");
+  }
+  return { companies, people, assets, licenses };
 }
 
 function cleanCompany(input: unknown): CompanyDraft {
@@ -425,6 +478,8 @@ function cleanAsset(input: unknown): AssetDraft {
     coverageUntil: text(row.coverageUntil),
     coverRef: text(row.coverRef),
     antivirus: (text(row.antivirus) || "missing") as Antivirus,
+    email: text(row.email),
+    password: text(row.password),
     notes: text(row.notes),
   });
   if (!draft.assetTag) throw new HttpError(400, "Enter the asset tag.");
@@ -458,6 +513,62 @@ function mapPerson(row: PersonRow): Person {
   };
 }
 
+type LicenseRow = {
+  id: string;
+  holder: string;
+  category: string;
+  plan: string;
+  seats: string;
+  amount: string;
+  expires_on: string;
+  card: string;
+  sort_order: number | string;
+  updated_at: Date | string;
+};
+
+function cleanLicense(input: unknown): LicenseDraft {
+  const row = asRecord(input, "A licence");
+  const holder = text(row.holder).trim();
+  if (!holder) throw new HttpError(400, "Enter the company or service.");
+  return {
+    holder,
+    category: text(row.category).trim(),
+    plan: text(row.plan).trim(),
+    seats: text(row.seats).trim(),
+    amount: text(row.amount).trim(),
+    expiresOn: text(row.expiresOn).trim(),
+    card: text(row.card).trim(),
+  };
+}
+
+function mapLicense(row: LicenseRow): License {
+  return {
+    id: row.id,
+    holder: row.holder,
+    category: row.category ?? "",
+    plan: row.plan ?? "",
+    seats: row.seats ?? "",
+    amount: row.amount ?? "",
+    expiresOn: row.expires_on ?? "",
+    card: row.card ?? "",
+    sortOrder: Number(row.sort_order) || 0,
+    updatedAt: iso(row.updated_at),
+  };
+}
+
+async function insertLicenseRow(sql: Sql, license: License) {
+  await sql.query(
+    `INSERT INTO licenses (id, holder, category, plan, seats, amount, expires_on, card, sort_order, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [license.id, license.holder, license.category, license.plan, license.seats, license.amount, license.expiresOn, license.card, license.sortOrder, license.updatedAt],
+  );
+}
+
+function numberValue(value: unknown) {
+  const parsed = typeof value === "number" ? value : Number(text(value));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function mapAsset(row: AssetRow): Asset {
   return {
     id: row.id,
@@ -475,7 +586,9 @@ function mapAsset(row: AssetRow): Asset {
     coverageUntil: row.coverage_until ?? "",
     coverRef: row.cover_ref,
     antivirus: row.antivirus,
-    notes: row.notes,
+    email: row.email ?? "",
+    password: row.password ?? "",
+    notes: row.notes ?? "",
     updatedAt: iso(row.updated_at),
   };
 }

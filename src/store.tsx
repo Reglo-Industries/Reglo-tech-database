@@ -1,11 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type RegisterResponse } from "./api";
-import type { AssetDraft, CompanyDraft, PersonDraft, RegisterState } from "./types";
+import type { AssetDraft, CompanyDraft, LicenseDraft, PersonDraft, RegisterState } from "./types";
 
-const STORAGE_KEY = "reglo-desk-register-v1";
-const MOVED_KEY = "reglo-desk-moved-to-server";
-
-const EMPTY: RegisterState = { companies: [], people: [], assets: [] };
+const EMPTY: RegisterState = { companies: [], people: [], assets: [], licenses: [] };
 
 type RegisterContextValue = RegisterState & {
   ready: boolean;
@@ -20,26 +17,17 @@ type RegisterContextValue = RegisterState & {
   addAsset: (input: AssetDraft, newPerson?: { name: string; designation: string }) => Promise<void>;
   updateAsset: (id: string, input: AssetDraft) => Promise<void>;
   deleteAsset: (id: string) => Promise<void>;
+  addLicense: (input: LicenseDraft) => Promise<void>;
+  updateLicense: (id: string, input: LicenseDraft) => Promise<void>;
+  deleteLicense: (id: string) => Promise<void>;
   replaceAll: (next: RegisterState) => Promise<void>;
   resetDemo: () => Promise<void>;
 };
 
 const RegisterContext = createContext<RegisterContextValue | null>(null);
 
-function readLocal(): RegisterState | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { version?: number; companies?: unknown; people?: unknown; assets?: unknown };
-    if (parsed.version !== 1 || !Array.isArray(parsed.companies) || !Array.isArray(parsed.people) || !Array.isArray(parsed.assets)) return null;
-    return { companies: parsed.companies as RegisterState["companies"], people: parsed.people as RegisterState["people"], assets: parsed.assets as RegisterState["assets"] };
-  } catch {
-    return null;
-  }
-}
-
 function applyResponse(data: RegisterResponse): RegisterState {
-  return { companies: data.companies, people: data.people, assets: data.assets };
+  return { companies: data.companies, people: data.people, assets: data.assets, licenses: data.licenses ?? [] };
 }
 
 export function RegisterProvider({ children }: { children: ReactNode }) {
@@ -49,21 +37,6 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
 
   const reload = useCallback(async () => {
     const loaded = await api<RegisterResponse>("/api/register");
-    if (loaded.justSeeded && localStorage.getItem(MOVED_KEY) !== "1") {
-      const local = readLocal();
-      if (local) {
-        const replaced = await api<RegisterResponse>("/api/register", {
-          method: "PUT",
-          body: JSON.stringify({ version: 1, ...local }),
-        });
-        localStorage.setItem(MOVED_KEY, "1");
-        setState(applyResponse(replaced));
-        setStorageError(null);
-        setReady(true);
-        return;
-      }
-      localStorage.setItem(MOVED_KEY, "1");
-    }
     setState(applyResponse(loaded));
     setStorageError(null);
     setReady(true);
@@ -127,6 +100,18 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
       },
       async deleteAsset(id) {
         await api(`/api/assets/${encodeURIComponent(id)}`, { method: "DELETE" });
+        await refresh();
+      },
+      async addLicense(input) {
+        await api("/api/licenses", { method: "POST", body: JSON.stringify(input) });
+        await refresh();
+      },
+      async updateLicense(id, input) {
+        await api(`/api/licenses/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) });
+        await refresh();
+      },
+      async deleteLicense(id) {
+        await api(`/api/licenses/${encodeURIComponent(id)}`, { method: "DELETE" });
         await refresh();
       },
       async replaceAll(next) {

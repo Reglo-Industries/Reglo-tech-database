@@ -1,6 +1,6 @@
 import { MagnifyingGlass, X } from "@phosphor-icons/react";
 import { useState } from "react";
-import { antivirusView, CATEGORY_LABEL, CATEGORY_ORDER, coverageView, indexById, plural, specLine } from "../logic";
+import { antivirusView, CATEGORY_LABEL, coverageView, groupAssets, indexById, plural, specLine } from "../logic";
 import { useRegister } from "../store";
 import type { Asset, Person } from "../types";
 import { Mark } from "../components/Mark";
@@ -71,10 +71,8 @@ export function People({ companyId, onCreate, onEdit, onDelete, onEditAsset, onA
         <div className="dossiers">
           {scoped.map((person) => {
             const company = companiesById.get(person.companyId);
-            const owned = assets
-              .filter((asset) => asset.personId === person.id)
-              .slice()
-              .sort((a, b) => CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) || a.assetTag.localeCompare(b.assetTag));
+            const owned = assets.filter((asset) => asset.personId === person.id);
+            const sets = groupAssets(owned.slice().sort((a, b) => a.assetTag.localeCompare(b.assetTag)));
             return (
               <article key={person.id} className="dossier">
                 <header className="dossier-head">
@@ -101,32 +99,32 @@ export function People({ companyId, onCreate, onEdit, onDelete, onEditAsset, onA
                   <p className="muted">Nothing assigned.</p>
                 ) : (
                   <ul className="kit">
-                    {owned.map((asset) => {
-                      const cover = coverageView(asset);
-                      const virus = antivirusView(asset);
-                      const spec = specLine(asset);
-                      return (
-                        <li key={asset.id}>
-                          <button type="button" className="kit-row" onClick={() => onEditAsset(asset)}>
-                            <em>{CATEGORY_LABEL[asset.category]}</em>
-                            <span className="kit-copy">
-                              <strong className="device-name">{asset.name}</strong>
-                              <span className="muted">
-                                <span className="tag">{asset.assetTag}</span>
-                                {asset.serial ? ` · ${asset.serial}` : " · No serial"}
+                    {sets.map((group) => (
+                      <li key={group[0].assetTag} className="kit-set">
+                        <div className="tag kit-set-tag">{group[0].assetTag}</div>
+                        {group.map((asset) => {
+                          const cover = coverageView(asset);
+                          const virus = antivirusView(asset);
+                          const spec = specLine(asset);
+                          return (
+                            <button key={asset.id} type="button" className="kit-row" onClick={() => onEditAsset(asset)}>
+                              <em>{CATEGORY_LABEL[asset.category]}</em>
+                              <span className="kit-copy">
+                                <strong className="device-name">{asset.name}</strong>
+                                <span className="muted">{asset.serial ? asset.serial : "No serial"}</span>
+                                {spec && <span className="muted">{spec}</span>}
+                                {asset.category === "laptop" && (
+                                  <span className="stamps left">
+                                    <Stamp tone={cover.tone}>{cover.label}</Stamp>
+                                    <Stamp tone={virus.tone}>{virus.label === "Installed" ? "Quick Heal" : "Quick Heal missing"}</Stamp>
+                                  </span>
+                                )}
                               </span>
-                              {spec && <span className="muted">{spec}</span>}
-                              {asset.category === "laptop" && (
-                                <span className="stamps left">
-                                  <Stamp tone={cover.tone}>{cover.label}</Stamp>
-                                  <Stamp tone={virus.tone}>{virus.label === "Installed" ? "Quick Heal" : "Quick Heal missing"}</Stamp>
-                                </span>
-                              )}
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
+                            </button>
+                          );
+                        })}
+                      </li>
+                    ))}
                   </ul>
                 )}
                 <div className="card-actions">

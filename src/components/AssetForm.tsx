@@ -34,8 +34,19 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
   const [coverageUntil, setCoverageUntil] = useState(asset?.coverageUntil ?? "");
   const [coverRef, setCoverRef] = useState(asset?.coverRef ?? "");
   const [antivirus, setAntivirus] = useState<Antivirus | "">(asset?.category === "laptop" ? asset.antivirus : "");
+  const [email, setEmail] = useState(asset?.email ?? "");
+  const [password, setPassword] = useState(asset?.password ?? "");
   const [notes, setNotes] = useState(asset?.notes ?? "");
   const [error, setError] = useState("");
+  const [pieces, setPieces] = useState(() =>
+    asset
+      ? assets
+          .filter((item) => item.assetTag.toUpperCase() === asset.assetTag.toUpperCase() && item.id !== asset.id)
+          .slice()
+          .sort((a, b) => CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category))
+          .map((item) => ({ id: item.id, category: item.category, name: item.name, serial: item.serial }))
+      : [],
+  );
 
   const roster = people
     .filter((person) => person.companyId === companyId)
@@ -71,8 +82,8 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
       fail("Enter the device name.");
       return;
     }
-    if (assets.some((item) => item.assetTag.toUpperCase() === tag && item.id !== asset?.id)) {
-      fail(`${tag} is already on the register.`);
+    if (assets.some((item) => item.assetTag.toUpperCase() === tag && item.category === category && item.id !== asset?.id)) {
+      fail(`${tag} already has a ${CATEGORY_LABEL[category].toLowerCase()}.`);
       return;
     }
     if (category === "laptop" && !coverage) {
@@ -92,6 +103,10 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
       fail("Enter the person's name.");
       return;
     }
+    if (pieces.some((piece) => !piece.name.trim())) {
+      fail("Enter a name for every device in this set.");
+      return;
+    }
 
     const draft: AssetDraft = {
       companyId,
@@ -108,12 +123,29 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
       coverageUntil,
       coverRef,
       antivirus: category === "laptop" ? (antivirus === "installed" ? "installed" : "missing") : "not_applicable",
+      email,
+      password,
       notes,
     };
 
     try {
-      if (asset) await updateAsset(asset.id, draft);
-      else await addAsset(draft, addingPerson ? { name: newName, designation: newTitle } : undefined);
+      if (asset) {
+        await updateAsset(asset.id, draft);
+        for (const piece of pieces) {
+          const original = assets.find((item) => item.id === piece.id);
+          if (!original) continue;
+          await updateAsset(piece.id, {
+            ...original,
+            companyId,
+            personId: draft.personId,
+            assetTag: tag,
+            name: piece.name,
+            serial: piece.serial,
+            email,
+            password,
+          });
+        }
+      } else await addAsset(draft, addingPerson ? { name: newName, designation: newTitle } : undefined);
       onDone(asset ? "Device updated" : "Device added");
     } catch (reason) {
       fail(saveMessage(reason));
@@ -121,9 +153,21 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
   }
 
   const serialLabel = category === "phone" ? "IMEI or serial" : "Serial number";
+  const tagKey = assetTag.trim().toUpperCase();
+  const tagMates = assets.filter((item) => item.assetTag.toUpperCase() === tagKey && item.id !== asset?.id);
+  const mate = tagMates[0];
+  const matePerson = mate?.personId ? people.find((person) => person.id === mate.personId) : undefined;
+
+  function adoptTag() {
+    const next = assetTag.trim().toUpperCase();
+    const found = assets.find((item) => item.assetTag.toUpperCase() === next && item.id !== asset?.id);
+    if (!found) return;
+    setCompanyId(found.companyId);
+    setPersonId(found.personId ?? "");
+  }
 
   return (
-    <Drawer kicker={asset ? asset.assetTag : "New device"} title={asset ? "Edit device" : "Add device"} onClose={onClose}>
+    <Drawer kicker={asset ? asset.assetTag : "New device"} title={asset ? (pieces.length ? "Edit set" : "Edit device") : "Add device"} onClose={onClose}>
       <form className="drawer-form" onSubmit={onSubmit} autoComplete="off">
         <div className="drawer-body" ref={bodyRef}>
           {error && (
@@ -145,6 +189,7 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
                   ))}
                 </select>
               </label>
+              {pieces.length === 0 && (
               <div>
                 <span className="field">
                   <span>Device</span>
@@ -157,20 +202,52 @@ export function AssetForm({ asset, preset, defaultCompanyId, onClose, onDone, on
                   ))}
                 </div>
               </div>
+              )}
               <div className="form-grid">
                 <label className="field">
                   <span>Asset tag</span>
-                  <input value={assetTag} onChange={(event) => setAssetTag(event.target.value)} placeholder="RGL-LT-1042" maxLength={24} />
+                  <input value={assetTag} onChange={(event) => setAssetTag(event.target.value)} onBlur={adoptTag} placeholder="RGL-LT-1042" maxLength={24} />
+                  {!asset && mate && (
+                    <p className="help">
+                      {tagKey} is already {matePerson ? `${matePerson.name}'s` : "an in-stock"} set. This {CATEGORY_LABEL[category].toLowerCase()} joins that set.
+                    </p>
+                  )}
                 </label>
                 <label className="field">
-                  <span>Device name</span>
+                  <span>{pieces.length ? `${CATEGORY_LABEL[category]} name` : "Device name"}</span>
                   <input value={name} onChange={(event) => setName(event.target.value)} placeholder="ThinkPad E14 Gen 5" />
                 </label>
                 <label className="field wide">
                   <span>{serialLabel}</span>
                   <input value={serial} onChange={(event) => setSerial(event.target.value)} />
                 </label>
+                <label className="field">
+                  <span>Mail ID</span>
+                  <input type="text" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="off" placeholder="name@company.com" />
+                </label>
+                <label className="field">
+                  <span>Password</span>
+                  <input type="text" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" />
+                </label>
               </div>
+              {pieces.map((piece) => (
+                <div className="form-grid" key={piece.id}>
+                  <label className="field">
+                    <span>{CATEGORY_LABEL[piece.category]} name</span>
+                    <input
+                      value={piece.name}
+                      onChange={(event) => setPieces((current) => current.map((item) => (item.id === piece.id ? { ...item, name: event.target.value } : item)))}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>{piece.category === "phone" ? "IMEI or serial" : "Serial number"}</span>
+                    <input
+                      value={piece.serial}
+                      onChange={(event) => setPieces((current) => current.map((item) => (item.id === piece.id ? { ...item, serial: event.target.value } : item)))}
+                    />
+                  </label>
+                </div>
+              ))}
               <label className="field">
                 <span>Held by</span>
                 <select

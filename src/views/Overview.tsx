@@ -1,4 +1,4 @@
-import { attentionAssets, CATEGORY_LABEL, CATEGORY_ORDER, coverageView, holderName, indexById, plural, sortCompanies, specLine, summarize, type AssetFilters } from "../logic";
+import { attentionAssets, CATEGORY_LABEL, CATEGORY_ORDER, coverageView, groupAssets, holderName, indexById, plural, sortCompanies, specLine, summarize, type AssetFilters } from "../logic";
 import { useRegister } from "../store";
 import type { Asset, Category } from "../types";
 import { Mark } from "../components/Mark";
@@ -23,7 +23,7 @@ export function Overview({ companyId, onSelectCompany, onOpenAssets, onOpenPeopl
   const peopleById = indexById(people);
   const companiesById = indexById(companies);
   const attention = attentionAssets(scopedAssets);
-  const recent = scopedAssets.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6);
+  const recent = groupAssets(scopedAssets.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))).slice(0, 6);
 
   return (
     <div>
@@ -83,10 +83,8 @@ export function Overview({ companyId, onSelectCompany, onOpenAssets, onOpenPeopl
               <button key={asset.id} type="button" className="attention-row" onClick={() => onEditAsset(asset)}>
                 {company ? <Mark company={company} size={32} /> : <span className="dash">—</span>}
                 <span>
-                  <strong>{asset.assetTag}</strong>
-                  <span className="muted">
-                    {asset.name} · {holderName(peopleById, asset.personId)}
-                  </span>
+                  <span className="device-name">{holderName(peopleById, asset.personId)}</span>
+                  <span className="tag">{asset.assetTag}</span>
                 </span>
                 <span className="stamps">
                   {reasons.map((reason) => (
@@ -173,20 +171,29 @@ export function Overview({ companyId, onSelectCompany, onOpenAssets, onOpenPeopl
                 </tr>
               </thead>
               <tbody>
-                {recent.map((asset) => {
-                  const cover = coverageView(asset);
-                  const spec = specLine(asset);
+                {recent.map((group) => {
+                  const lead = group.find((item) => item.category === "laptop") ?? group[0];
+                  const cover = coverageView(lead);
                   return (
-                    <tr key={asset.id}>
-                      <td className="tag">{asset.assetTag}</td>
+                    <tr key={lead.assetTag}>
+                      <td className="tag">{lead.assetTag}</td>
                       <td>
-                        <div className="device-name">{asset.name}</div>
-                        <div className="muted">
-                          {CATEGORY_LABEL[asset.category as Category]}
-                          {spec ? ` · ${spec}` : ""}
+                        <div className="kit-lines">
+                          {group.map((asset) => {
+                            const spec = specLine(asset);
+                            return (
+                              <button key={asset.id} type="button" className="kit-line linkish" onClick={() => onEditAsset(asset)}>
+                                <span className="device-name">{asset.name}</span>
+                                <span className="muted">
+                                  {CATEGORY_LABEL[asset.category as Category]}
+                                  {spec ? ` · ${spec}` : ""}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </td>
-                      <td>{holderName(peopleById, asset.personId)}</td>
+                      <td>{holderName(peopleById, lead.personId)}</td>
                       <td>
                         <Stamp tone={cover.tone}>{cover.short}</Stamp>
                       </td>
@@ -197,22 +204,30 @@ export function Overview({ companyId, onSelectCompany, onOpenAssets, onOpenPeopl
             </table>
           </div>
           <div className="phone-list">
-            {recent.map((asset) => {
-              const cover = coverageView(asset);
-              const spec = specLine(asset);
+            {recent.map((group) => {
+              const lead = group.find((item) => item.category === "laptop") ?? group[0];
+              const cover = coverageView(lead);
               return (
-                <button key={asset.id} type="button" className="recent-card" onClick={() => onEditAsset(asset)}>
-                  <span className="tag">{asset.assetTag}</span>
-                  <span className="device-name">{asset.name}</span>
-                  <span className="muted">
-                    {CATEGORY_LABEL[asset.category as Category]}
-                    {spec ? ` · ${spec}` : ""}
-                    {` · ${holderName(peopleById, asset.personId)}`}
-                  </span>
+                <article key={lead.assetTag} className="recent-card">
+                  <span className="tag">{lead.assetTag}</span>
+                  <span className="muted">{holderName(peopleById, lead.personId)}</span>
+                  {group.map((asset) => {
+                    const spec = specLine(asset);
+                    return (
+                      <button key={asset.id} type="button" className="text-btn" onClick={() => onEditAsset(asset)}>
+                        {asset.name}
+                        <span className="muted">
+                          {" "}
+                          · {CATEGORY_LABEL[asset.category as Category]}
+                          {spec ? ` · ${spec}` : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
                   <span className="stamps left">
                     <Stamp tone={cover.tone}>{cover.short}</Stamp>
                   </span>
-                </button>
+                </article>
               );
             })}
           </div>

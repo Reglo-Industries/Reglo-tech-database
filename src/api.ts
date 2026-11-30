@@ -9,7 +9,6 @@ export class ApiError extends Error {
 
 export type RegisterResponse = RegisterState & {
   version: 1;
-  justSeeded: boolean;
 };
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {

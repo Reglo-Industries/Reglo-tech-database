@@ -2,13 +2,13 @@ import "./env";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
+import { clearCookie, openSession, readSession, requestIsSecure, sessionCookie, verifyLogin } from "./auth";
 import { createRegister } from "./data";
 import { openDatabase } from "./db";
 import { HttpError } from "./errors";
 
 const db = await openDatabase();
 const register = createRegister(db);
-await register.prepare();
 
 const port = Number(process.env.PORT) || 8787;
 const host = process.env.HOST?.trim() || "0.0.0.0";
@@ -41,16 +41,34 @@ const server = createServer(async (req, res) => {
       send(res, 200, { ok: true, database: db.engine });
       return;
     }
+    if (method === "GET" && route === "/api/session") {
+      send(res, 200, { user: readSession(req) });
+      return;
+    }
+    if (method === "POST" && route === "/api/login") {
+      const user = verifyLogin(await readBody(req));
+      if (!user) throw new HttpError(401, "That mail ID or password is not recognised.");
+      const secure = requestIsSecure(req);
+      send(res, 200, { user }, { "Set-Cookie": sessionCookie(openSession(user), secure) });
+      return;
+    }
+    if (method === "POST" && route === "/api/logout") {
+      send(res, 200, { ok: true }, { "Set-Cookie": clearCookie(requestIsSecure(req)) });
+      return;
+    }
+    if (route.startsWith("/api") && !readSession(req)) {
+      throw new HttpError(401, "Sign in to use the register.");
+    }
     if (method === "GET" && route === "/api/register") {
       send(res, 200, await register.read());
       return;
     }
     if (method === "PUT" && route === "/api/register") {
-      send(res, 200, { version: 1, justSeeded: false, ...(await register.replace(await readBody(req))) });
+      send(res, 200, { version: 1, ...(await register.replace(await readBody(req))) });
       return;
     }
     if (method === "POST" && route === "/api/register/sample") {
-      send(res, 200, { version: 1, justSeeded: false, ...(await register.restoreSample()) });
+      send(res, 200, { version: 1, ...(await register.restoreSample()) });
       return;
     }
 
@@ -96,6 +114,21 @@ const server = createServer(async (req, res) => {
     }
     if (method === "POST" && route === "/api/assets") {
       send(res, 201, { asset: await register.createAsset(await readBody(req)) });
+      return;
+    }
+
+    const licenseId = idAfter(route, "/api/licenses");
+    if (licenseId && method === "PATCH") {
+      send(res, 200, { license: await register.updateLicense(licenseId, await readBody(req)) });
+      return;
+    }
+    if (licenseId && method === "DELETE") {
+      await register.deleteLicense(licenseId);
+      send(res, 200, { ok: true });
+      return;
+    }
+    if (method === "POST" && route === "/api/licenses") {
+      send(res, 201, { license: await register.createLicense(await readBody(req)) });
       return;
     }
 
@@ -178,12 +211,13 @@ async function readBody(req: IncomingMessage) {
   }
 }
 
-function send(res: ServerResponse, status: number, body: unknown) {
+function send(res: ServerResponse, status: number, body: unknown, extra?: Record<string, string>) {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(payload),
     "Cache-Control": "no-store",
+    ...extra,
   });
   res.end(payload);
 }

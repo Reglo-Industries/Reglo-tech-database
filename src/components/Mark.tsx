@@ -1,14 +1,14 @@
 import { Plus, SquaresFour } from "@phosphor-icons/react";
 import type { Company } from "../types";
 
-export function Mark({ company, size = 32 }: { company: Company; size?: number }) {
+export function Mark({ company, size = 32, circle = false }: { company: Company; size?: number; circle?: boolean }) {
   if (company.logoDataUrl) {
     return <img className="mark" src={company.logoDataUrl} alt="" width={size} height={size} style={{ width: size, height: size }} />;
   }
   const letters = company.monogram.slice(0, 3);
   return (
     <svg className="mark" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" style={{ width: size, height: size }}>
-      <rect width="64" height="64" rx="14" fill={company.color} />
+      {circle ? <circle cx="32" cy="32" r="32" fill={company.color} /> : <rect width="64" height="64" rx="14" fill={company.color} />}
       <text
         x="32"
         y="39"
